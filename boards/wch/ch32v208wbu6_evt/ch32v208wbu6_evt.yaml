@@ -1,0 +1,12 @@
+identifier: ch32v208wbu6_evt
+name: WCH CH32V208WBU6-EVT Evaluation Board
+type: mcu
+arch: riscv
+toolchain:
+  - cross-compile
+  - zephyr
+ram: 64
+flash: 128
+supported:
+  - gpio
+  - uart
