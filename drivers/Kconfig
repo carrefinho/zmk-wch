@@ -1,6 +1,7 @@
 rsource "bluetooth/Kconfig"
 rsource "clock_control/Kconfig"
 rsource "dma/Kconfig"
+rsource "entropy/Kconfig"
 rsource "flash/Kconfig"
 rsource "gpio/Kconfig"
 rsource "i2c/Kconfig"

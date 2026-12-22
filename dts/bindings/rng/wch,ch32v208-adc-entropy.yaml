@@ -1,0 +1,6 @@
+description: Random numbers from noise in ADC1's readings of the CH32V208's temperature sensor
+compatible: "wch,ch32v208-adc-entropy"
+include: base.yaml
+properties:
+  reg:
+    required: true

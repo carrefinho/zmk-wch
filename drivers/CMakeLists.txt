@@ -1,6 +1,7 @@
 add_subdirectory(bluetooth)
 add_subdirectory(clock_control)
 add_subdirectory(dma)
+add_subdirectory(entropy)
 add_subdirectory(flash)
 add_subdirectory(gpio)
 add_subdirectory(i2c)

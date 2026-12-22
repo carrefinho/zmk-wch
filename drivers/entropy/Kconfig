@@ -1,0 +1,5 @@
+config ENTROPY_WCH_CH32V208_ADC
+	bool "CH32V208 random numbers from ADC noise"
+	default y
+	depends on ENTROPY_GENERATOR && DT_HAS_WCH_CH32V208_ADC_ENTROPY_ENABLED
+	select ENTROPY_HAS_DRIVER

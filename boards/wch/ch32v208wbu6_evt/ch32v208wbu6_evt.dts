@@ -19,6 +19,7 @@
 		zephyr,console = &usart1;
 		zephyr,shell-uart = &usart1;
 		zephyr,bt-hci = &bt_hci;
+		zephyr,entropy = &entropy;
 	};
 };
 
@@ -69,5 +70,9 @@
 };
 
 &bt_hci {
+	status = "okay";
+};
+
+&entropy {
 	status = "okay";
 };
