@@ -61,6 +61,16 @@ LOG_MODULE_REGISTER(flash_wch, CONFIG_FLASH_LOG_LEVEL);
 #define FLASH_WCH_PAGE_SIZE  256U
 #define FLASH_WCH_PAGE_WORDS (FLASH_WCH_PAGE_SIZE / sizeof(uint32_t))
 
+/* These must not run from the non-zero-wait region. Images for the CH32V208 are
+ * large enough to reach it, so keep them in RAM there. The '#' comments out the
+ * flags the compiler would add for .data.
+ */
+#ifdef CONFIG_SOC_CH32V208
+#define FLASH_WCH_RAMFUNC __attribute__((section(".data.flash_wch,\"awx\",@progbits#")))
+#else
+#define FLASH_WCH_RAMFUNC
+#endif
+
 /* Fast-mode CTLR bits (not all are in the ch32fun v20x headers) */
 #define FLASH_WCH_CTLR_PAGE_PG BIT(16)
 #define FLASH_WCH_CTLR_PAGE_ER BIT(17)
@@ -181,6 +191,25 @@ static void flash_wch_clock_restore(uint32_t cfgr0)
 	RCC->CFGR0 = cfgr0;
 }
 
+#if !FLASH_WCH_X03X
+/* Setting RSENACT makes the non-zero-wait region read back garbage for a
+ * moment: on a CH32V208 at 96 MHz reads were wrong 10 to 20 cycles after it
+ * and right from 50. Code running from there takes an illegal instruction, so
+ * hold everything off until it has passed.
+ */
+static __noinline FLASH_WCH_RAMFUNC void flash_wch_rsenact(void)
+{
+	unsigned int key = irq_lock();
+
+	FLASH->CTLR |= FLASH_WCH_CTLR_RSENACT;
+	for (int i = 0; i < 100; i++) {
+		__asm__ volatile("nop");
+	}
+
+	irq_unlock(key);
+}
+#endif
+
 /* Enhanced read mode is a read-path-only optimisation. RM 32.3 requires it to
  * be off for any program/erase ("otherwise the erasing and programming
  * operations will fail" -- hardware-confirmed: writing with it on returns
@@ -205,7 +234,9 @@ static void flash_wch_accel_set(bool enable)
 			FLASH->CTLR |= FLASH_WCH_CTLR_ACCEL;
 		} else {
 			FLASH->CTLR &= ~FLASH_WCH_CTLR_ACCEL;
-			FLASH->CTLR |= FLASH_WCH_CTLR_RSENACT;
+#if !FLASH_WCH_X03X
+			flash_wch_rsenact();
+#endif
 		}
 
 		irq_unlock(key);
@@ -229,9 +260,11 @@ static void flash_wch_lock(void)
 	 * in the documented order. The bit is reserved on the X03x, whose read
 	 * buffer is reset by BUF_RST inside the program sequence instead.
 	 */
-	if (!FLASH_WCH_X03X && !IS_ENABLED(CONFIG_SOC_FLASH_WCH_READ_ACCELERATION)) {
-		FLASH->CTLR |= FLASH_WCH_CTLR_RSENACT;
+#if !FLASH_WCH_X03X
+	if (!IS_ENABLED(CONFIG_SOC_FLASH_WCH_READ_ACCELERATION)) {
+		flash_wch_rsenact();
 	}
+#endif
 	FLASH->CTLR |= FLASH_WCH_CTLR_FLOCK;
 	FLASH->CTLR |= FLASH_CTLR_LOCK;
 }
@@ -312,7 +345,8 @@ static int flash_wch_check_status(void)
  * locked and makes no outside calls: instruction fetches from flash while an
  * operation is in flight corrupt it. `buf` is the full page payload.
  */
-static void flash_wch_page_update(uint32_t page_addr, const uint32_t *buf)
+static __noinline FLASH_WCH_RAMFUNC void flash_wch_page_update(uint32_t page_addr,
+								const uint32_t *buf)
 {
 	volatile uint32_t *dst = (uint32_t *)page_addr;
 	unsigned int key = irq_lock();
