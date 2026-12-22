@@ -34,4 +34,5 @@ if(CONFIG_BT_V208_NIMBLE)
     ${N}/porting/nimble/src/endian.c
   )
   zephyr_linker_sources(RWDATA ramfunc.ld)
+  zephyr_linker_sources(ROM_START SORT_KEY zz_fast fastflash.ld)
 endif()

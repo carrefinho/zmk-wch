@@ -7,8 +7,11 @@
 #define DT_DRV_COMPAT wch_ch32v208_bt_hci
 
 #include <string.h>
+#include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/drivers/bluetooth.h>
+#include <zephyr/drivers/entropy.h>
+#include <zephyr/init.h>
 #include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 #include <hal_ch32fun.h>
@@ -18,6 +21,7 @@
 #include "nimble/transport.h"
 #include "controller/ble_ll.h"
 #include "v208_port.h"
+#include "radio/v208_radio.h"
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(hci_nimble_v208, CONFIG_BT_HCI_DRIVER_LOG_LEVEL);
@@ -30,10 +34,6 @@ LOG_MODULE_REGISTER(hci_nimble_v208, CONFIG_BT_HCI_DRIVER_LOG_LEVEL);
 void ble_ll_init(void);
 void ble_ll_task(void *arg);
 void os_msys_init(void);
-
-/* Radio driver settings, in CPU cycles; see radio/NOTES.md. */
-extern volatile int32_t v208_tx_timer_lead_cyc;
-extern volatile int32_t v208_rx_end_delay_1m_cyc;
 
 static bt_hci_recv_t host_recv;
 static const struct device *hci_dev;
@@ -58,32 +58,53 @@ void v208_port_radio_irq_disable(void)
 	irq_disable(LLE_IRQn);
 }
 
+static uint32_t chip_id[2];
+
 void v208_port_unique_id(uint8_t id[6])
 {
-	uint32_t w[2] = {UNIQUE_ID[0], UNIQUE_ID[1] ^ UNIQUE_ID[2]};
-
-	memcpy(id, w, 6);
+	memcpy(id, chip_id, 6);
 }
 
 /*
- * NOT SECURE. The chip has no random generator, and this is only a counter
- * scrambled with the chip id and boot timing. Keys made from it can be
- * guessed. Replace it before relying on pairing.
+ * The link layer asks for random bytes with interrupts off, which is no time to
+ * wait for the entropy source. Run AES-128 in counter mode from a seed taken
+ * when the driver opens, and change the key after every request so that old
+ * output can not be worked out from the state.
  */
+static struct {
+	uint32_t key[4];
+	uint32_t ctr[4];
+} drbg;
+
+static void drbg_next(uint32_t out[4])
+{
+	drbg.ctr[0]++;
+	if (drbg.ctr[0] == 0) {
+		drbg.ctr[1]++;
+	}
+	v208_aes_start(drbg.key, drbg.ctr);
+	if (v208_aes_finish(out) != 0) {
+		k_panic();
+	}
+}
+
 void v208_port_random(void *buf, size_t len)
 {
-	static uint32_t s;
+	unsigned int irq = irq_lock();
+	uint32_t block[4];
 	uint8_t *p = buf;
 
-	while (len-- > 0) {
-		uint32_t x;
+	while (len > 0) {
+		size_t n = MIN(len, sizeof(block));
 
-		s += 0x9E3779B9u;
-		x = s ^ UNIQUE_ID[0] ^ (UNIQUE_ID[1] << 7) ^ v208_port_cycles();
-		x = (x ^ (x >> 16)) * 0x85EBCA6Bu;
-		x = (x ^ (x >> 13)) * 0xC2B2AE35u;
-		*p++ = (x ^ (x >> 16)) & 0xff;
+		drbg_next(block);
+		memcpy(p, block, n);
+		p += n;
+		len -= n;
 	}
+	drbg_next(block);
+	memcpy(drbg.key, block, sizeof(block));
+	irq_unlock(irq);
 }
 
 static void ll_entry(void *a, void *b, void *c)
@@ -180,6 +201,7 @@ static void lle_isr(const void *unused)
 
 static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 {
+	const struct device *entropy = DEVICE_DT_GET(DT_CHOSEN(zephyr_entropy));
 	static bool started;
 
 	host_recv = recv;
@@ -187,6 +209,13 @@ static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 	/* The link layer can not be torn down; HCI Reset puts it back to its initial state. */
 	if (started) {
 		return 0;
+	}
+
+	v208_port_radio_clock_enable();
+	if (!device_is_ready(entropy) ||
+	    entropy_get_entropy(entropy, (uint8_t *)&drbg, sizeof(drbg)) != 0) {
+		LOG_ERR("No random numbers: Bluetooth stays off");
+		return -EIO;
 	}
 	started = true;
 
@@ -208,14 +237,52 @@ static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 	os_msys_init();
 	ble_transport_init();
 	ble_ll_init();
+	/*
+	 * The driver offers the chip id as public address, but it is not one
+	 * assigned by the IEEE. The setup hook makes a static address from it.
+	 */
+	memset(g_dev_addr, 0, BLE_DEV_ADDR_LEN);
 	k_thread_create(&ll_thread, ll_stack, K_KERNEL_STACK_SIZEOF(ll_stack), ll_entry, NULL, NULL,
 			NULL, K_PRIO_COOP(CONFIG_BT_DRIVER_RX_HIGH_PRIO), 0, K_NO_WAIT);
 	k_thread_name_set(&ll_thread, "nimble_ll");
 	return 0;
 }
 
+/* Early, because the id reads as blank once the flash driver has sped up reads. */
+static int v208_read_chip_id(void)
+{
+	chip_id[0] = UNIQUE_ID[0];
+	chip_id[1] = UNIQUE_ID[1];
+	return 0;
+}
+SYS_INIT(v208_read_chip_id, PRE_KERNEL_1, 0);
+
+/*
+ * Give the host an address that stays the same over resets. With privacy on the
+ * host makes and stores one itself, along with the key that goes with it.
+ */
+static int v208_hci_setup(const struct device *dev, const struct bt_hci_setup_params *params)
+{
+	size_t count = 0;
+	bt_addr_le_t addr;
+	int id;
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(params);
+	bt_id_get(NULL, &count);
+	if (IS_ENABLED(CONFIG_BT_PRIVACY) || count > 0) {
+		return 0;
+	}
+	addr.type = BT_ADDR_LE_RANDOM;
+	memcpy(addr.a.val, chip_id, sizeof(addr.a.val));
+	BT_ADDR_SET_STATIC(&addr.a);
+	id = bt_id_create(&addr, NULL);
+	return id < 0 ? id : 0;
+}
+
 static const struct bt_hci_driver_api v208_hci_api = {
 	.open = v208_hci_open,
+	.setup = v208_hci_setup,
 	.send = v208_hci_send,
 };
 
