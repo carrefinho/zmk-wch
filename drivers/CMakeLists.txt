@@ -1,3 +1,4 @@
+add_subdirectory(bluetooth)
 add_subdirectory(clock_control)
 add_subdirectory(dma)
 add_subdirectory(flash)

@@ -210,10 +210,11 @@
 			#clock-cells = <1>;
 		};
 
-		rng: rng@40023c00 {
-			compatible = "wch,rng";
-			reg = <0x40023c00 12>;
-			clocks = <&rcc CH32V20X_V30X_CLOCK_RNG>;
+		bt_hci: bluetooth@40024000 {
+			compatible = "wch,ch32v208-bt-hci";
+			reg = <0x40024000 0x1100>;
+			interrupt-parent = <&pfic>;
+			interrupts = <63>, <64>;
 			status = "disabled";
 		};
 	};
