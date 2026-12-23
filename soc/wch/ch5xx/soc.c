@@ -20,6 +20,8 @@
 BUILD_ASSERT(PLL_HZ % CPU_HZ == 0 && PLL_DIV >= 5 && PLL_DIV < 10,
 	     "clock-frequency must be 62.4, 52 or 39 MHz");
 
+#define XROM_312M_SEL BIT(4) /* R8_SAFE_MODE_CTRL, missing from the vendor header */
+
 /* The 32 kHz crystal's pins must stay without pulls. */
 #define LSE_PINS (BIT(10) | BIT(11))
 
@@ -50,6 +52,11 @@ void ch5xx_dcdc_start(void)
 
 void soc_early_init_hook(void)
 {
+	/*
+	 * WCH's flash settings for this clock. The faster 624 MHz flash clock hangs
+	 * the chip with them, so do not rely on the bootloader to have picked 312.
+	 */
+	R8_SAFE_MODE_CTRL |= XROM_312M_SEL;
 	CH5XX_SAFE_WRITE(R8_FLASH_SCK &= ~BIT(4); R8_FLASH_CFG = 0x01;);
 	CH5XX_SAFE_WRITE(R16_CLK_SYS_CFG = CLK_SYS_HSE_PLL | PLL_DIV;);
 
