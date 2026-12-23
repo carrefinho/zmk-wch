@@ -1,2 +1,3 @@
 zephyr_library_named(zmk_wch_serial)
 zephyr_library_sources_ifdef(CONFIG_UART_WCHX_USART uart_wch_usart.c)
+zephyr_library_sources_ifdef(CONFIG_UART_WCH_CH5XX uart_wch_ch5xx.c)

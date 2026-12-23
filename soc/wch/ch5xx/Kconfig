@@ -1,0 +1,40 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+config SOC_FAMILY_CH5XX
+	select RISCV
+	# QingKe V3C: no A extension.
+	select ATOMIC_OPERATIONS_C
+	select RISCV_ISA_RV32I
+	select RISCV_ISA_EXT_M
+	select RISCV_ISA_EXT_C
+	select RISCV_ISA_EXT_ZICSR
+	select RISCV_ISA_EXT_ZIFENCEI
+	# As on the CH32V parts: every trap must end in exactly one mret, or the
+	# PFIC stops delivering interrupts.
+	select RISCV_ALWAYS_SWITCH_THROUGH_ECALL if MULTITHREADING
+	select BUILD_OUTPUT_HEX
+	select HAS_PM
+	select ARCH_HAS_CUSTOM_CPU_IDLE
+	select ARCH_HAS_CUSTOM_CPU_ATOMIC_IDLE
+	select ARCH_HAS_CUSTOM_BUSY_WAIT
+	select SOC_EARLY_INIT_HOOK
+	select HAS_FLASH_LOAD_OFFSET
+	imply XIP
+
+if SOC_FAMILY_CH5XX
+
+config VECTOR_TABLE_SIZE
+	int
+	default 40
+
+config CH5XX_KERNEL_IN_RAM
+	bool "Run the kernel from RAM"
+	default y
+	select CODE_DATA_RELOCATION
+	help
+	  Copy the kernel, the RISC-V trap and switch code, the system timer and,
+	  if used, power management to RAM at boot. Takes about 8 KB. On the CH585 kernel calls and thread
+	  switches run about four times faster than from flash.
+
+endif # SOC_FAMILY_CH5XX

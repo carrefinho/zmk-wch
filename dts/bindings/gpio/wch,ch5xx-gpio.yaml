@@ -1,0 +1,29 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+description: WCH CH5xx GPIO port
+
+compatible: "wch,ch5xx-gpio"
+
+include: [gpio-controller.yaml, base.yaml]
+
+properties:
+  reg:
+    required: true
+    description: The port's I/O registers, then its half of the interrupt registers.
+
+  interrupts:
+    required: true
+
+  wch,int-on-22-23:
+    type: boolean
+    description: |
+      Port B only. Interrupt lines 8 and 9 serve pins 22 and 23 rather than 8
+      and 9. Only 16 pins of a port can raise interrupts.
+
+  "#gpio-cells":
+    const: 2
+
+gpio-cells:
+  - pin
+  - flags

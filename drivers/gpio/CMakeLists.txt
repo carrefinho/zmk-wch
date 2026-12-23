@@ -1,2 +1,3 @@
 zephyr_library_named(zmk_wch_gpio)
 zephyr_library_sources_ifdef(CONFIG_GPIO_WCHX_GPIO wch_gpio_ch32v00x.c)
+zephyr_library_sources_ifdef(CONFIG_GPIO_WCH_CH5XX gpio_wch_ch5xx.c)

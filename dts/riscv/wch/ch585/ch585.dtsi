@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2026 carrefinho
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <freq.h>
+#include <mem.h>
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "wch,qingke-v3c", "riscv";
+			reg = <0>;
+			riscv,isa-base = "rv32i";
+			riscv,isa-extensions = "i", "m", "c", "zicsr", "zifencei";
+			clock-frequency = <62400000>;
+			cpu-power-states = <&sleep>;
+		};
+
+		power-states {
+			sleep: sleep {
+				compatible = "zephyr,power-state";
+				power-state-name = "suspend-to-idle";
+				min-residency-us = <1500>;
+				exit-latency-us = <200>;
+			};
+		};
+	};
+
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		interrupt-parent = <&pfic>;
+		ranges;
+
+		flash0: flash@0 {
+			compatible = "soc-nv-flash";
+			reg = <0x0 DT_SIZE_K(448)>;
+		};
+
+		sram0: memory@20000000 {
+			compatible = "mmio-sram";
+			reg = <0x20000000 DT_SIZE_K(128)>;
+		};
+
+		pfic: interrupt-controller@e000e000 {
+			compatible = "wch,pfic";
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			reg = <0xe000e000 0x10>;
+		};
+
+		rtc: timer@40001030 {
+			compatible = "wch,ch5xx-rtc";
+			reg = <0x40001030 0x10>;
+			interrupts = <28>;
+		};
+
+		gpioa: gpio@400010a0 {
+			compatible = "wch,ch5xx-gpio";
+			reg = <0x400010a0 0x20>, <0x40001090 0x10>;
+			interrupts = <17>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <16>;
+			status = "disabled";
+		};
+
+		gpiob: gpio@400010c0 {
+			compatible = "wch,ch5xx-gpio";
+			reg = <0x400010c0 0x20>, <0x40001092 0x10>;
+			interrupts = <18>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <24>;
+			status = "disabled";
+		};
+
+		uart1: serial@40003400 {
+			compatible = "wch,ch5xx-uart";
+			reg = <0x40003400 0x10>;
+			interrupts = <27>;
+			status = "disabled";
+		};
+	};
+};

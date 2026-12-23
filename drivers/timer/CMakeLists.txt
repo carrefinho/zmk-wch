@@ -1,2 +1,3 @@
 zephyr_library_named(zmk_wch_timer)
 zephyr_library_sources_ifdef(CONFIG_WCHX_SYSTICK wch_systick_ch32v00x.c)
+zephyr_library_sources_ifdef(CONFIG_WCH_CH5XX_RTC_TIMER wch_ch5xx_rtc_timer.c)

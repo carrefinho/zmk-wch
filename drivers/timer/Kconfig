@@ -4,3 +4,10 @@
 config WCHX_SYSTICK
 	bool
 	depends on DT_HAS_WCH_SYSTICK_ENABLED
+
+config WCH_CH5XX_RTC_TIMER
+	bool "WCH CH5xx RTC system timer"
+	default y
+	depends on DT_HAS_WCH_CH5XX_RTC_ENABLED
+	select TICKLESS_CAPABLE
+	select TIMER_HAS_64BIT_CYCLE_COUNTER

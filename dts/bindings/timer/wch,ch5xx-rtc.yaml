@@ -1,0 +1,21 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+description: WCH CH5xx 32 kHz RTC, used as the system timer
+
+compatible: "wch,ch5xx-rtc"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+
+  wch,lse:
+    type: boolean
+    description: |
+      A 32.768 kHz crystal is fitted. The internal oscillator, which is off by
+      several percent, is used until the crystal has settled.

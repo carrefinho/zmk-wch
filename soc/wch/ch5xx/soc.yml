@@ -1,0 +1,9 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+family:
+- name: ch5xx
+  series:
+  - name: ch58x
+    socs:
+    - name: ch585

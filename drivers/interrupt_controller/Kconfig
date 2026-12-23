@@ -3,6 +3,7 @@
 config WCHX_PFIC
 	bool "WCH PFIC driver (zmk-wch module fork)"
 	default y
-	depends on SOC_FAMILY_CH32VX && DT_HAS_WCH_PFIC_ENABLED
+	depends on SOC_FAMILY_CH32VX || SOC_FAMILY_CH5XX
+	depends on DT_HAS_WCH_PFIC_ENABLED
 
 rsource "Kconfig.wch_exti"

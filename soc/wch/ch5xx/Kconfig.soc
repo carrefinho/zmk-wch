@@ -1,0 +1,22 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+config SOC_FAMILY_CH5XX
+	bool
+
+config SOC_SERIES_CH58X
+	bool
+	select SOC_FAMILY_CH5XX
+
+config SOC_CH585
+	bool
+	select SOC_SERIES_CH58X
+
+config SOC_FAMILY
+	default "ch5xx" if SOC_FAMILY_CH5XX
+
+config SOC_SERIES
+	default "ch58x" if SOC_SERIES_CH58X
+
+config SOC
+	default "ch585" if SOC_CH585

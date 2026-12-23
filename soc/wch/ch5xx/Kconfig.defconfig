@@ -1,0 +1,21 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+if SOC_FAMILY_CH5XX
+
+config NUM_IRQS
+	default 40
+
+# The 32 kHz RTC keeps system time, because it is what runs in deep sleep.
+config SYS_CLOCK_HW_CYCLES_PER_SEC
+	default 32768
+
+config SYS_CLOCK_TICKS_PER_SEC
+	default 32768 if TICKLESS_KERNEL
+	default 128
+
+# Autoselected by the DT compatible; this module's WCHX_PFIC replaces it.
+config WCH_PFIC
+	default n
+
+endif # SOC_FAMILY_CH5XX

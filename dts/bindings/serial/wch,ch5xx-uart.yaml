@@ -1,0 +1,22 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+description: WCH CH5xx UART, on its default pins
+
+compatible: "wch,ch5xx-uart"
+
+include: uart-controller.yaml
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+
+  tx-gpios:
+    type: phandle-array
+    required: true
+
+  rx-gpios:
+    type: phandle-array

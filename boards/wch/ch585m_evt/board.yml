@@ -1,0 +1,6 @@
+board:
+  name: ch585m_evt
+  full_name: WCH CH585M-EVT-R1
+  vendor: wch
+  socs:
+    - name: ch585

@@ -14,3 +14,8 @@ config GPIO_WCH_GPIO_INTERRUPTS
 	help
 	  Support triggering an interrupt on pin change. Uses approximately
 	  700 bytes of flash and 60 bytes of RAM.
+
+config GPIO_WCH_CH5XX
+	bool "WCH CH5xx GPIO driver"
+	default y
+	depends on DT_HAS_WCH_CH5XX_GPIO_ENABLED

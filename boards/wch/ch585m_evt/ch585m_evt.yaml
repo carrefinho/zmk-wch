@@ -1,0 +1,12 @@
+identifier: ch585m_evt
+name: WCH CH585M-EVT-R1
+type: mcu
+arch: riscv
+toolchain:
+  - cross-compile
+  - zephyr
+ram: 128
+flash: 448
+supported:
+  - gpio
+  - uart

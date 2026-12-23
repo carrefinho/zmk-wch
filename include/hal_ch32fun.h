@@ -52,6 +52,15 @@
 #include <ch32fun.h>
 #endif /* defined(CONFIG_SOC_SERIES_QINGKE_V4F) */
 
+#if defined(CONFIG_SOC_CH585)
+#define CH5xx       1
+#define CH58x       1
+#define MCU_PACKAGE 5
+/* The CH5xx header uses the GNU keyword, which -std=c99 turns off. */
+#define asm __asm__
+#include <ch32fun.h>
+#endif /* defined(CONFIG_SOC_CH585) */
+
 /* Restore Zephyr's function-like BIT_MASK(n) clobbered by the vendor header. */
 #pragma pop_macro("BIT_MASK")
 
