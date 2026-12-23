@@ -1,0 +1,3 @@
+description: CH585 Bluetooth LE radio, driven by NimBLE's link layer
+compatible: "wch,ch585-bt-hci"
+include: bt-hci.yaml

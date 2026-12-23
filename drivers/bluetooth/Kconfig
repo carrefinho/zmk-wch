@@ -1,13 +1,15 @@
-config BT_V208_NIMBLE
-	bool "CH32V208 radio with NimBLE's link layer"
+config BT_WCH_NIMBLE
+	bool "CH32V208 or CH585 radio with NimBLE's link layer"
 	default y
-	depends on BT && DT_HAS_WCH_CH32V208_BT_HCI_ENABLED
+	depends on BT
+	depends on DT_HAS_WCH_CH32V208_BT_HCI_ENABLED || DT_HAS_WCH_CH585_BT_HCI_ENABLED
 	select ENTROPY_GENERATOR
 	select BT_HCI_SETUP
+	select CODE_DATA_RELOCATION if SOC_CH585
 	help
-	  Needs Apache NimBLE's source; pass its path as V208_NIMBLE_DIR.
+	  Needs Apache NimBLE's source; pass its path as NIMBLE_DIR.
 
-config BT_V208_LL_STACK_SIZE
+config BT_WCH_NIMBLE_LL_STACK_SIZE
 	int "Link layer thread stack size"
 	default 2048
-	depends on BT_V208_NIMBLE
+	depends on BT_WCH_NIMBLE

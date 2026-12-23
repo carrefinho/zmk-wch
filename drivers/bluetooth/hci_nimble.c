@@ -4,7 +4,11 @@
  *
  * Runs NimBLE's link layer behind Zephyr's Bluetooth host.
  */
+#if defined(CONFIG_SOC_CH585)
+#define DT_DRV_COMPAT wch_ch585_bt_hci
+#else
 #define DT_DRV_COMPAT wch_ch32v208_bt_hci
+#endif
 
 #include <string.h>
 #include <zephyr/bluetooth/bluetooth.h>
@@ -20,15 +24,11 @@
 #include "os/os_cputime.h"
 #include "nimble/transport.h"
 #include "controller/ble_ll.h"
-#include "v208_port.h"
-#include "radio/v208_radio.h"
+#include "chip.h"
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(hci_nimble_v208, CONFIG_BT_HCI_DRIVER_LOG_LEVEL);
+LOG_MODULE_REGISTER(hci_nimble, CONFIG_BT_HCI_DRIVER_LOG_LEVEL);
 
-/* BLE baseband and link engine, plus the block that gates the AES registers. */
-#define RADIO_AHB_CLOCKS 0x30040
-#define UNIQUE_ID        ((const volatile uint32_t *)0x1FFFF7E8)
 
 /* Declared in no NimBLE header. */
 void ble_ll_init(void);
@@ -38,21 +38,39 @@ void os_msys_init(void);
 static bt_hci_recv_t host_recv;
 static const struct device *hci_dev;
 
-static K_KERNEL_STACK_DEFINE(ll_stack, CONFIG_BT_V208_LL_STACK_SIZE);
+static K_KERNEL_STACK_DEFINE(ll_stack, CONFIG_BT_WCH_NIMBLE_LL_STACK_SIZE);
 static struct k_thread ll_thread;
+
+#if defined(CONFIG_SOC_CH585)
+
+void ch585_port_radio_clock_enable(void)
+{
+	/* On after reset */
+}
+
+/* In the chip's information flash, which the CPU can read like any other. */
+#define UNIQUE_ID ((const volatile uint32_t *)0x7f018)
+
+#else
+
+/* BLE baseband and link engine, plus the block that gates the AES registers. */
+#define RADIO_AHB_CLOCKS 0x30040
+#define UNIQUE_ID        ((const volatile uint32_t *)0x1FFFF7E8)
 
 void v208_port_radio_clock_enable(void)
 {
 	RCC->AHBPCENR |= RADIO_AHB_CLOCKS;
 }
 
-void v208_port_radio_irq_enable(void)
+#endif
+
+void CHIP(port_radio_irq_enable)(void)
 {
 	irq_enable(BB_IRQn);
 	irq_enable(LLE_IRQn);
 }
 
-void v208_port_radio_irq_disable(void)
+void CHIP(port_radio_irq_disable)(void)
 {
 	irq_disable(BB_IRQn);
 	irq_disable(LLE_IRQn);
@@ -60,7 +78,7 @@ void v208_port_radio_irq_disable(void)
 
 static uint32_t chip_id[2];
 
-void v208_port_unique_id(uint8_t id[6])
+void CHIP(port_unique_id)(uint8_t id[6])
 {
 	memcpy(id, chip_id, 6);
 }
@@ -82,13 +100,13 @@ static void drbg_next(uint32_t out[4])
 	if (drbg.ctr[0] == 0) {
 		drbg.ctr[1]++;
 	}
-	v208_aes_start(drbg.key, drbg.ctr);
-	if (v208_aes_finish(out) != 0) {
+	CHIP(aes_start)(drbg.key, drbg.ctr);
+	if (CHIP(aes_finish)(out) != 0) {
 		k_panic();
 	}
 }
 
-void v208_port_random(void *buf, size_t len)
+void CHIP(port_random)(void *buf, size_t len)
 {
 	unsigned int irq = irq_lock();
 	uint32_t block[4];
@@ -150,7 +168,7 @@ int ble_transport_to_hs_iso_impl(struct os_mbuf *om)
 	return 0;
 }
 
-static int v208_hci_send(const struct device *dev, struct net_buf *buf)
+static int nimble_hci_send(const struct device *dev, struct net_buf *buf)
 {
 	struct os_mbuf *om;
 	void *cmd;
@@ -191,15 +209,15 @@ static int v208_hci_send(const struct device *dev, struct net_buf *buf)
 
 static void bb_isr(const void *unused)
 {
-	v208_radio_bb_isr();
+	CHIP(radio_bb_isr)();
 }
 
 static void lle_isr(const void *unused)
 {
-	v208_radio_lle_isr();
+	CHIP(radio_lle_isr)();
 }
 
-static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
+static int nimble_hci_open(const struct device *dev, bt_hci_recv_t recv)
 {
 	const struct device *entropy = DEVICE_DT_GET(DT_CHOSEN(zephyr_entropy));
 	static bool started;
@@ -211,7 +229,7 @@ static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 		return 0;
 	}
 
-	v208_port_radio_clock_enable();
+	CHIP(port_radio_clock_enable)();
 	if (!device_is_ready(entropy) ||
 	    entropy_get_entropy(entropy, (uint8_t *)&drbg, sizeof(drbg)) != 0) {
 		LOG_ERR("No random numbers: Bluetooth stays off");
@@ -222,6 +240,7 @@ static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 	IRQ_CONNECT(BB_IRQn, 0, bb_isr, NULL, 0);
 	IRQ_CONNECT(LLE_IRQn, 0, lle_isr, NULL, 0);
 
+#if !defined(CONFIG_SOC_CH585)
 	/*
 	 * Wait out the time to a transmission inside the interrupt. Zephyr and the
 	 * link layer keep interrupts off for tens of microseconds at times, and a
@@ -230,7 +249,7 @@ static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 	v208_tx_timer_lead_cyc = 130 * V208_CYCLES_PER_US;
 	/* Measured: with the driver's 8 us, replies were on air 2 us early. */
 	v208_rx_end_delay_1m_cyc = 6 * V208_CYCLES_PER_US;
-
+#endif
 	if (os_cputime_init(MYNEWT_VAL(OS_CPUTIME_FREQ)) != 0) {
 		return -EIO;
 	}
@@ -249,19 +268,19 @@ static int v208_hci_open(const struct device *dev, bt_hci_recv_t recv)
 }
 
 /* Early, because the id reads as blank once the flash driver has sped up reads. */
-static int v208_read_chip_id(void)
+static int read_chip_id(void)
 {
 	chip_id[0] = UNIQUE_ID[0];
 	chip_id[1] = UNIQUE_ID[1];
 	return 0;
 }
-SYS_INIT(v208_read_chip_id, PRE_KERNEL_1, 0);
+SYS_INIT(read_chip_id, PRE_KERNEL_1, 0);
 
 /*
  * Give the host an address that stays the same over resets. With privacy on the
  * host makes and stores one itself, along with the key that goes with it.
  */
-static int v208_hci_setup(const struct device *dev, const struct bt_hci_setup_params *params)
+static int nimble_hci_setup(const struct device *dev, const struct bt_hci_setup_params *params)
 {
 	size_t count = 0;
 	bt_addr_le_t addr;
@@ -280,11 +299,11 @@ static int v208_hci_setup(const struct device *dev, const struct bt_hci_setup_pa
 	return id < 0 ? id : 0;
 }
 
-static const struct bt_hci_driver_api v208_hci_api = {
-	.open = v208_hci_open,
-	.setup = v208_hci_setup,
-	.send = v208_hci_send,
+static const struct bt_hci_driver_api nimble_hci_api = {
+	.open = nimble_hci_open,
+	.setup = nimble_hci_setup,
+	.send = nimble_hci_send,
 };
 
 DEVICE_DT_INST_DEFINE(0, NULL, NULL, NULL, NULL, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEVICE,
-		      &v208_hci_api);
+		      &nimble_hci_api);

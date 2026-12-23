@@ -107,5 +107,12 @@
 			interrupts = <27>;
 			status = "disabled";
 		};
+
+		bt_hci: bluetooth@4000c000 {
+			compatible = "wch,ch585-bt-hci";
+			reg = <0x4000c000 0x2000>;
+			interrupts = <20>, <21>;
+			status = "disabled";
+		};
 	};
 };
