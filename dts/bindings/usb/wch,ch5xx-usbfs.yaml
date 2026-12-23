@@ -1,0 +1,28 @@
+# Copyright (c) 2026 carrefinho
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  WCH CH5xx (BLE family) full-speed USB device controller. Nearly the register
+  map of "wch,ch32x035-usbfs", at another address and without clock gates or
+  supply options.
+
+compatible: "wch,ch5xx-usbfs"
+
+include: usb-ep.yaml
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+
+  dm-gpios:
+    type: phandle-array
+    required: true
+    description: The D- pin, read as a plain input to notice a host coming and going.
+
+  dp-gpios:
+    type: phandle-array
+    required: true
+    description: The D+ pin.

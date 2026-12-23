@@ -108,6 +108,16 @@
 			status = "disabled";
 		};
 
+		usbfs: usb@40008000 {
+			compatible = "wch,ch5xx-usbfs";
+			reg = <0x40008000 0x80>;
+			interrupts = <22>;
+			num-bidir-endpoints = <8>;
+			dm-gpios = <&gpiob 10 0>;
+			dp-gpios = <&gpiob 11 0>;
+			status = "disabled";
+		};
+
 		bt_hci: bluetooth@4000c000 {
 			compatible = "wch,ch585-bt-hci";
 			reg = <0x4000c000 0x2000>;

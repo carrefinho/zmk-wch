@@ -7,10 +7,14 @@
 
 /*
  * Legacy USB device-controller (usb_dc) driver for the WCH full-speed device
- * controllers. One file covers both register blocks:
+ * controllers. One file covers all of their register blocks:
  *
  *   V20x/V30x  CH32V203 / V303 / V307   "wch,usbfs"           base 0x50000000
  *   X03x       CH32X033 / X035          "wch,ch32x035-usbfs"  base 0x40023400
+ *   CH5xx      CH585                    "wch,ch5xx-usbfs"     base 0x40008000
+ *
+ * The CH5xx block has the X03x registers at the same offsets. It differs in how
+ * it reports a SETUP, in the pads, and in having to live with deep sleep.
  *
  * A SoC has exactly one of them, so the block is picked at compile time from
  * devicetree and only the register accessors differ. The device-next drivers
@@ -57,20 +61,30 @@
 #include <string.h>
 
 #include <zephyr/device.h>
-#include <zephyr/drivers/clock_control.h>
 #include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/usb_device.h>
-#include <zephyr/dt-bindings/clock/ch32v20x_30x-clocks.h>
 
 #include <hal_ch32fun.h>
+
+#if DT_HAS_COMPAT_STATUS_OKAY(wch_ch5xx_usbfs)
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/pm/policy.h>
+#else
+#include <zephyr/drivers/clock_control.h>
+#include <zephyr/dt-bindings/clock/ch32v20x_30x-clocks.h>
+#endif
 
 #include <zephyr/logging/log.h>
 
 #if DT_HAS_COMPAT_STATUS_OKAY(wch_ch32x035_usbfs)
 #define DT_DRV_COMPAT       wch_ch32x035_usbfs
 #define WCH_USB_X03X        1
+#elif DT_HAS_COMPAT_STATUS_OKAY(wch_ch5xx_usbfs)
+#define DT_DRV_COMPAT       wch_ch5xx_usbfs
+#define WCH_USB_X03X        1
+#define WCH_USB_CH5XX       1
 #elif DT_HAS_COMPAT_STATUS_OKAY(wch_usbfs)
 #define DT_DRV_COMPAT       wch_usbfs
 #define WCH_USB_X03X        0
@@ -84,7 +98,56 @@ LOG_MODULE_REGISTER(usb_dc_wch, CONFIG_USB_DRIVER_LOG_LEVEL);
 #error "usb_dc_wch supports exactly one instance"
 #endif
 
-#if WCH_USB_X03X
+#ifndef WCH_USB_CH5XX
+#define WCH_USB_CH5XX 0
+#endif
+
+#if WCH_USB_CH5XX
+/* The vendor header has no struct for this block. */
+typedef struct {
+	volatile uint8_t BASE_CTRL;
+	volatile uint8_t UDEV_CTRL;
+	volatile uint8_t INT_EN;
+	volatile uint8_t DEV_ADDR;
+	uint8_t reserved0;
+	volatile uint8_t MIS_ST;
+	volatile uint8_t INT_FG;
+	volatile uint8_t INT_ST;
+	volatile uint8_t RX_LEN;
+	uint8_t reserved1[3];
+	volatile uint8_t UEP4_1_MOD;
+	volatile uint8_t UEP2_3_MOD;
+	volatile uint8_t UEP567_MOD;
+	uint8_t reserved2;
+	volatile uint32_t UEP0_DMA;
+	volatile uint32_t UEP1_DMA;
+	volatile uint32_t UEP2_DMA;
+	volatile uint32_t UEP3_DMA;
+	volatile uint16_t UEP0_TX_LEN;
+	volatile uint16_t UEP0_CTRL_H;
+	volatile uint16_t UEP1_TX_LEN;
+	volatile uint16_t UEP1_CTRL_H;
+	volatile uint16_t UEP2_TX_LEN;
+	volatile uint16_t UEP2_CTRL_H;
+	volatile uint16_t UEP3_TX_LEN;
+	volatile uint16_t UEP3_CTRL_H;
+	volatile uint16_t UEP4_TX_LEN;
+	volatile uint16_t UEP4_CTRL_H;
+	uint32_t reserved3[8];
+	volatile uint32_t UEP5_DMA;
+	volatile uint32_t UEP6_DMA;
+	volatile uint32_t UEP7_DMA;
+	uint32_t reserved4;
+	volatile uint16_t UEP5_TX_LEN;
+	volatile uint16_t UEP5_CTRL_H;
+	volatile uint16_t UEP6_TX_LEN;
+	volatile uint16_t UEP6_CTRL_H;
+	volatile uint16_t UEP7_TX_LEN;
+	volatile uint16_t UEP7_CTRL_H;
+} wch_usb_regs_t;
+BUILD_ASSERT(offsetof(wch_usb_regs_t, UEP5_DMA) == 0x54);
+BUILD_ASSERT(offsetof(wch_usb_regs_t, UEP7_CTRL_H) == 0x6e);
+#elif WCH_USB_X03X
 typedef USBFS_TypeDef wch_usb_regs_t;
 #else
 typedef USBOTG_FS_TypeDef wch_usb_regs_t;
@@ -120,6 +183,11 @@ typedef USBOTG_FS_TypeDef wch_usb_regs_t;
 #define WCH_UIS_TOKEN_IN    0x20U
 #define WCH_UIS_TOKEN_SETUP 0x30U
 #define WCH_UIS_ENDP_MASK   0x0FU
+/*
+ * CH5xx only: a SETUP has arrived. The token field reads 11 (idle) then, or
+ * still shows an IN or OUT that finished just before it.
+ */
+#define WCH_UIS_SETUP_ACT   0x80U
 
 /*
  * Vendor-header naming drift, part one: ch32v20xhw.h spells every bit of this
@@ -129,6 +197,32 @@ typedef USBOTG_FS_TypeDef wch_usb_regs_t;
  * touches. The V30x and X03x headers already define these names, so the
  * #ifndef makes this block apply to the V20x only.
  */
+#if WCH_USB_CH5XX
+/* The CH5xx header only has the RB_ names, without the endpoint control bits. */
+#define USBFS_UC_CLR_ALL      RB_UC_CLR_ALL
+#define USBFS_UC_RESET_SIE    RB_UC_RESET_SIE
+#define USBFS_UC_DEV_PU_EN    RB_UC_DEV_PU_EN
+#define USBFS_UC_DMA_EN       RB_UC_DMA_EN
+#define USBFS_UC_INT_BUSY     RB_UC_INT_BUSY
+#define USBFS_UMS_SUSPEND     0x04
+#define USBFS_UIE_BUS_RST     0x01
+#define USBFS_UIE_TRANSFER    0x02
+#define USBFS_UIE_SUSPEND     0x04
+#define USBFS_UEP_T_RES_MASK  0x03
+#define USBFS_UEP_T_RES_ACK   0x00
+#define USBFS_UEP_T_RES_NONE  0x01
+#define USBFS_UEP_T_RES_NAK   0x02
+#define USBFS_UEP_T_RES_STALL 0x03
+#define USBFS_UEP_R_RES_MASK  0x0c
+#define USBFS_UEP_R_RES_ACK   0x00
+#define USBFS_UEP_R_RES_NONE  0x04
+#define USBFS_UEP_R_RES_NAK   0x08
+#define USBFS_UEP_R_RES_STALL 0x0c
+#define USBFS_UEP_T_AUTO_TOG  0x10
+#define USBFS_UEP_T_TOG       0x40
+#define USBFS_UEP_R_TOG       0x80
+#endif
+
 #ifndef USBFS_UEP_T_RES_MASK
 /* USB_CTRL */
 #define USBFS_UC_CLR_ALL     USBOTG_UC_CLR_ALL
@@ -422,6 +516,9 @@ static void wch_usb_isr(const struct device *dev)
 		uint8_t idx = int_st & WCH_UIS_ENDP_MASK;
 		uint8_t token = int_st & WCH_UIS_TOKEN_MASK;
 
+#if WCH_USB_CH5XX
+again:
+#endif
 		switch (token) {
 		case WCH_UIS_TOKEN_OUT:
 			wch_ep_set_rx_res(idx, USBFS_UEP_R_RES_NAK);
@@ -476,6 +573,14 @@ static void wch_usb_isr(const struct device *dev)
 		}
 
 		regs->INT_FG = USBFS_UIE_TRANSFER;
+
+#if WCH_USB_CH5XX
+		/* Clearing the flag uncovers a SETUP that came in behind an IN or OUT. */
+		if (token != WCH_UIS_TOKEN_SETUP && (regs->INT_ST & WCH_UIS_SETUP_ACT) != 0) {
+			token = WCH_UIS_TOKEN_SETUP;
+			goto again;
+		}
+#endif
 	} else if (status & USBFS_UIE_BUS_RST) {
 		/*
 		 * Clear the device address inside the ISR, not after a thread
@@ -508,9 +613,70 @@ static void wch_usb_isr(const struct device *dev)
 /* usb_dc API                                                           */
 /* ------------------------------------------------------------------ */
 
+#if WCH_USB_CH5XX
+/*
+ * Unplugging. There is no VBUS input to tell an unplugged cable from a host that
+ * sleeps. But a host holds D- down with 15K, which the pin's own weak pull-up
+ * (about 55K) cannot lift. That is checked while the bus is suspended.
+ *
+ * With nothing plugged in the controller is off, and D- with its pull-up is a
+ * plain input that the next host pulls low. Otherwise the chip stays out of deep
+ * sleep, which upsets the controller even if its registers are kept.
+ */
+#define HOST_CHECK_PERIOD K_SECONDS(2)
+#define PLUG_DEBOUNCE     K_MSEC(50)
+
+static const struct gpio_dt_spec dm = GPIO_DT_SPEC_INST_GET(0, dm_gpios);
+static const struct gpio_dt_spec dp = GPIO_DT_SPEC_INST_GET(0, dp_gpios);
+static struct gpio_callback dm_callback;
+
+static void wch_usb_pin_config(uint16_t bits, bool on)
+{
+	unsigned int key = irq_lock();
+
+	R16_PIN_CONFIG = on ? (R16_PIN_CONFIG | bits) : (R16_PIN_CONFIG & ~bits);
+	irq_unlock(key);
+}
+
+static bool wch_usb_host_present(void)
+{
+	bool present;
+
+	gpio_pin_configure_dt(&dm, GPIO_INPUT | GPIO_PULL_UP);
+	k_busy_wait(20);
+	present = gpio_pin_get_dt(&dm) == 0;
+	if (present) {
+		gpio_pin_configure_dt(&dm, GPIO_INPUT | GPIO_PULL_DOWN);
+	}
+
+	return present;
+}
+
+static void wch_usb_wait_for_host(void)
+{
+	gpio_pin_configure_dt(&dm, GPIO_INPUT | GPIO_PULL_UP);
+	k_busy_wait(20);
+	gpio_pin_interrupt_configure_dt(&dm, GPIO_INT_LEVEL_LOW);
+}
+
+/* D- went low: a host. */
+static void wch_usb_dm_low(const struct device *port, struct gpio_callback *cb, uint32_t pins)
+{
+	struct wch_usb_msg msg = {.ep_event = false, .type = USB_DC_CONNECTED};
+
+	gpio_pin_interrupt_configure_dt(&dm, GPIO_INT_DISABLE);
+	k_msgq_put(&wch_usb_msgq, &msg, K_NO_WAIT);
+}
+#endif
+
 static void wch_usb_pads_enable(void)
 {
-#if WCH_USB_X03X
+#if WCH_USB_CH5XX
+	/* Without a cable D- would float, and noise on it looks like bus traffic. */
+	gpio_pin_configure_dt(&dm, GPIO_INPUT | GPIO_PULL_DOWN);
+	gpio_pin_configure_dt(&dp, GPIO_INPUT);
+	wch_usb_pin_config(RB_PIN_USB_EN | RB_UDP_PU_EN, true);
+#elif WCH_USB_X03X
 	GPIO_TypeDef *gpioc = (GPIO_TypeDef *)GPIOC_BASE;
 	uint32_t cfgxr;
 
@@ -616,6 +782,9 @@ int usb_dc_attach(void)
 	}
 
 	wch_usb_pads_enable();
+#if WCH_USB_CH5XX
+	pm_policy_state_lock_get(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+#endif
 
 	dev_data.attached = true;
 
@@ -626,7 +795,16 @@ int usb_dc_detach(void)
 {
 	wch_usb_regs_t *regs = WCH_USB_REGS;
 
-#if WCH_USB_X03X
+#if WCH_USB_CH5XX
+	gpio_pin_interrupt_configure_dt(&dm, GPIO_INT_DISABLE);
+	if (!dev_data.attached) {
+		return 0;
+	}
+	wch_usb_pin_config(RB_PIN_USB_EN | RB_UDP_PU_EN, false);
+	gpio_pin_configure_dt(&dm, GPIO_INPUT | GPIO_PULL_DOWN);
+	gpio_pin_configure_dt(&dp, GPIO_INPUT | GPIO_PULL_DOWN);
+	pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+#elif WCH_USB_X03X
 	/* Drop the D+ pull-up so the host sees a disconnect. */
 	AFIO->CTLR &= ~UDP_PUE_MASK;
 #else
@@ -1024,10 +1202,41 @@ static void wch_usb_thread_main(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
+	k_timeout_t timeout = K_FOREVER;
+
 	while (true) {
 		struct wch_usb_msg msg;
 
-		k_msgq_get(&wch_usb_msgq, &msg, K_FOREVER);
+		int ret = k_msgq_get(&wch_usb_msgq, &msg, timeout);
+
+#if WCH_USB_CH5XX
+		if (ret == 0 && !msg.ep_event && msg.type == USB_DC_CONNECTED) {
+			k_sleep(PLUG_DEBOUNCE);
+			if (gpio_pin_get_dt(&dm) != 0) {
+				wch_usb_wait_for_host();
+				continue;
+			}
+			usb_dc_attach();
+		}
+		if (ret != 0 || (!msg.ep_event && msg.type == USB_DC_SUSPEND)) {
+			if (wch_usb_host_present()) {
+				timeout = HOST_CHECK_PERIOD;
+				if (ret != 0) {
+					continue;
+				}
+			} else {
+				usb_dc_detach();
+				k_msgq_purge(&wch_usb_msgq);
+				wch_usb_wait_for_host();
+				timeout = K_FOREVER;
+				msg = (struct wch_usb_msg){.type = USB_DC_DISCONNECTED};
+			}
+		} else if (!msg.ep_event) {
+			timeout = K_FOREVER;
+		}
+#else
+		ARG_UNUSED(ret);
+#endif
 
 		if (msg.ep_event) {
 			uint8_t idx = USB_EP_GET_IDX(msg.ep);
@@ -1042,6 +1251,7 @@ static void wch_usb_thread_main(void *p1, void *p2, void *p3)
 	}
 }
 
+#if !WCH_USB_CH5XX
 /*
  * Devicetree accessors need literal indices, so unroll the clocks list. All
  * entries share one controller (&rcc) on both blocks.
@@ -1055,9 +1265,11 @@ static const uint8_t wch_usb_clock_ids[] = {
 	CH32V20X_V30X_CLOCK_IOPC,
 #endif
 };
+#endif
 
 static int usb_dc_wch_init(void)
 {
+#if !WCH_USB_CH5XX
 	const struct device *clk = DEVICE_DT_GET(DT_INST_CLOCKS_CTLR(0));
 
 	if (!device_is_ready(clk)) {
@@ -1072,6 +1284,15 @@ static int usb_dc_wch_init(void)
 			return ret;
 		}
 	}
+#endif
+
+#if WCH_USB_CH5XX
+	if (!gpio_is_ready_dt(&dm)) {
+		return -ENODEV;
+	}
+	gpio_init_callback(&dm_callback, wch_usb_dm_low, BIT(dm.pin));
+	gpio_add_callback_dt(&dm, &dm_callback);
+#endif
 
 	IRQ_CONNECT(DT_INST_IRQN(0), 0, wch_usb_isr, NULL, 0);
 	irq_enable(DT_INST_IRQN(0));

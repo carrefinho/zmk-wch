@@ -4,12 +4,14 @@
 config USB_DC_WCH
 	bool "WCH USBFS device controller driver (legacy usb_dc stack)"
 	default y
-	depends on DT_HAS_WCH_USBFS_ENABLED || DT_HAS_WCH_CH32X035_USBFS_ENABLED
+	depends on DT_HAS_WCH_USBFS_ENABLED || DT_HAS_WCH_CH32X035_USBFS_ENABLED || \
+		   DT_HAS_WCH_CH5XX_USBFS_ENABLED
 	depends on USB_DEVICE_DRIVER
 	help
 	  Legacy (CONFIG_USB_DEVICE_STACK) driver for the WCH full-speed USB
-	  device controllers: the V20x/V30x "USBHD" block (wch,usbfs) and the
-	  X03x device-only block (wch,ch32x035-usbfs). The block is selected
+	  device controllers: the V20x/V30x "USBHD" block (wch,usbfs), the
+	  X03x device-only block (wch,ch32x035-usbfs) and its close relative
+	  in the CH5xx (wch,ch5xx-usbfs). The block is selected
 	  at build time from devicetree.
 
 if USB_DC_WCH

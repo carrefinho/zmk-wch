@@ -43,6 +43,10 @@
 	rx-gpios = <&gpioa 8 GPIO_ACTIVE_HIGH>;
 };
 
+zephyr_udc0: &usbfs {
+	status = "okay";
+};
+
 &entropy {
 	status = "okay";
 };
