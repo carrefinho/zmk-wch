@@ -59,6 +59,7 @@ const struct pm_state_info *pm_policy_next_state(uint8_t cpu, int32_t ticks)
 void pm_state_set(enum pm_state state, uint8_t substate_id)
 {
 	uint32_t start;
+	bool slept;
 
 	ARG_UNUSED(substate_id);
 
@@ -82,12 +83,26 @@ void pm_state_set(enum pm_state state, uint8_t substate_id)
 
 	__asm__ volatile("wfi");
 
+	/*
+	 * An interrupt just before wfi means that the chip did not sleep. The plan
+	 * must not stay armed then: the next wfi, a light one, would carry it out.
+	 */
 	SYS_SAFE_ACCESS(
-		R16_POWER_PLAN &= ~RB_XT_PRE_EN;
+		R16_POWER_PLAN &= ~(RB_PWR_PLAN_EN | RB_XT_PRE_EN);
 		R8_PLL_CONFIG &= ~BIT(5);
 		R8_XT32M_TUNE = (R8_XT32M_TUNE & 0xfc) | 0x01;
 	);
 	PFIC->SCTLR &= ~CH5XX_SLEEPDEEP;
+	slept = SysTick->CTLR == 0;
+	if (!slept) {
+		/* The plan had also turned the converter off. */
+		start = SysTick->CNT;
+		ch5xx_dcdc_charge();
+		while (SysTick->CNT - start < CH5XX_DCDC_CHARGE_US * 63) {
+		}
+		ch5xx_dcdc_start();
+		return;
+	}
 	ch5xx_systick_start();
 	start = SysTick->CNT;
 	ch5xx_dcdc_charge();
