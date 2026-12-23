@@ -2,16 +2,18 @@
  * Copyright (c) 2026 carrefinho
  * SPDX-License-Identifier: MIT
  *
- * Random numbers for the CH32V208, which has no generator: the noise in the
- * low bits of the ADC on the internal temperature sensor.
+ * Random numbers for the CH32V208 and CH585, which have no generator: the noise
+ * in the low bits of the ADC on the internal temperature sensor.
  *
- * Measured on one board, with estimators modelled on SP 800-90B: at least 1.1
- * bits of min-entropy per sample across 867 resets, and 1.4 or more in long
- * runs with the radio idle, receiving or transmitting. This counts on 0.5.
+ * Measured with estimators modelled on SP 800-90B, one board each. Bits of
+ * min-entropy per sample at the least, over resets and in long runs with the
+ * radio idle, receiving or transmitting:
+ *   CH32V208: 1.1 over 867 resets, 1.4 in long runs
+ *   CH585:    1.0 over 1015 resets, 1.9 in long runs
+ * This counts on 0.5.
  *
- * Uses ADC1 on its own: nothing else may use it while a request runs.
+ * Uses the ADC on its own: nothing else may use it while a request runs.
  */
-#define DT_DRV_COMPAT wch_ch32v208_adc_entropy
 
 #include <errno.h>
 #include <string.h>
@@ -28,11 +30,17 @@
 #define PROPORTION_WINDOW 512
 #define PROPORTION_CUTOFF 410
 
-#define TEMP_SENSOR_CHANNEL 16
-#define ADC_TIMEOUT_CYCLES  9600
+#if defined(CONFIG_SOC_CH585)
+#define DT_DRV_COMPAT wch_ch585_adc_entropy
+#define AES_BASE      0x4000c300
+#else
+#define DT_DRV_COMPAT wch_ch32v208_adc_entropy
+#define AES_BASE      0x40024300
+#endif
 
-#define AES_AHB_CLOCKS 0x30040
-#define AES_REG(off)   (*(volatile uint32_t *)(0x40024300 + (off)))
+#define ADC_TIMEOUT_CYCLES (sys_clock_hw_cycles_per_sec() / 10000)
+
+#define AES_REG(off)   (*(volatile uint32_t *)(AES_BASE + (off)))
 #define AES_CTRL       AES_REG(0x00)
 #define AES_STATUS     AES_REG(0x04)
 #define AES_DATA(i)    AES_REG(0x18 + 4 * (i))
@@ -49,21 +57,106 @@ static struct {
 	uint16_t seen;
 } health;
 
+#if defined(CONFIG_SOC_CH585)
+
+#define TEMP_SENSOR_CHANNEL 15
+/* Of all settings, this input mode and gain gave the most noise. */
+#define ADC_SETUP (RB_ADC_POWER_ON | RB_ADC_DIFF_EN | RB_ADC_PGA_GAIN | 0x40)
+
+static void adc_on(void)
+{
+	R8_TEM_SENSOR = RB_TEM_SEN_PWR_ON;
+	R8_ADC_CHANNEL = TEMP_SENSOR_CHANNEL;
+	R8_ADC_CFG = ADC_SETUP;
+	R8_ADC_CONVERT = 0;
+	k_busy_wait(100);
+}
+
+/* It would draw current in sleep. */
+static void adc_off(void)
+{
+	R8_ADC_CFG = 0;
+	R8_TEM_SENSOR = 0;
+}
+
+static inline void adc_start(void)
+{
+	R8_ADC_CONVERT = RB_ADC_START;
+}
+
+static inline bool adc_done(void)
+{
+	return (R8_ADC_CONVERT & RB_ADC_START) == 0;
+}
+
+static inline uint32_t adc_value(void)
+{
+	return R16_ADC_DATA;
+}
+
+#else
+
+#define TEMP_SENSOR_CHANNEL 16
+#define AES_AHB_CLOCKS      0x30040
+
+static void adc_on(void)
+{
+	static bool ready;
+
+	if (ready) {
+		return;
+	}
+	RCC->AHBPCENR |= AES_AHB_CLOCKS;
+	RCC->CFGR0 = (RCC->CFGR0 & ~RCC_ADCPRE) | RCC_ADCPRE_DIV8;
+	RCC->APB2PCENR |= RCC_APB2Periph_ADC1;
+	ADC1->RSQR3 = TEMP_SENSOR_CHANNEL;
+	/* Shortest sampling time: the noise is wanted here. */
+	ADC1->SAMPTR1 = 0;
+	ADC1->CTLR2 = ADC_ADON | ADC_TSVREFE | ADC_EXTSEL | ADC_EXTTRIG;
+	k_busy_wait(20);
+	ADC1->CTLR2 |= ADC_RSTCAL;
+	k_busy_wait(20);
+	ADC1->CTLR2 |= ADC_CAL;
+	k_busy_wait(100);
+	ready = true;
+}
+
+static void adc_off(void)
+{
+}
+
+static inline void adc_start(void)
+{
+	ADC1->CTLR2 |= ADC_SWSTART;
+}
+
+static inline bool adc_done(void)
+{
+	return (ADC1->STATR & ADC_EOC) != 0;
+}
+
+static inline uint32_t adc_value(void)
+{
+	return ADC1->RDATAR;
+}
+
+#endif
+
 static int sample(uint8_t *out)
 {
 	uint32_t start;
 	uint8_t s;
 
 	/* In this order: a radio interrupt in between must not eat the time limit. */
-	ADC1->CTLR2 |= ADC_SWSTART;
+	adc_start();
 	start = k_cycle_get_32();
-	while (!(ADC1->STATR & ADC_EOC)) {
+	while (!adc_done()) {
 		/* Look again: a radio interrupt can take longer than the limit. */
-		if (k_cycle_get_32() - start > ADC_TIMEOUT_CYCLES && !(ADC1->STATR & ADC_EOC)) {
+		if (k_cycle_get_32() - start > ADC_TIMEOUT_CYCLES && !adc_done()) {
 			return -EIO;
 		}
 	}
-	s = ADC1->RDATAR & BIT_MASK(SAMPLE_BITS);
+	s = adc_value() & BIT_MASK(SAMPLE_BITS);
 
 	health.repeats = (health.repeats != 0 && s == health.last) ? health.repeats + 1 : 1;
 	health.last = s;
@@ -140,6 +233,7 @@ static int entropy_adc_get(const struct device *dev, uint8_t *buf, uint16_t len)
 
 	ARG_UNUSED(dev);
 	k_mutex_lock(&lock, K_FOREVER);
+	adc_on();
 	while (len > 0 && rc == 0) {
 		uint16_t n = MIN(len, sizeof(block));
 
@@ -150,6 +244,7 @@ static int entropy_adc_get(const struct device *dev, uint8_t *buf, uint16_t len)
 			len -= n;
 		}
 	}
+	adc_off();
 	memset(block, 0, sizeof(block));
 	k_mutex_unlock(&lock);
 	return rc;
@@ -160,18 +255,7 @@ static int entropy_adc_init(const struct device *dev)
 	uint8_t s;
 
 	ARG_UNUSED(dev);
-	RCC->AHBPCENR |= AES_AHB_CLOCKS;
-	RCC->CFGR0 = (RCC->CFGR0 & ~RCC_ADCPRE) | RCC_ADCPRE_DIV8;
-	RCC->APB2PCENR |= RCC_APB2Periph_ADC1;
-	ADC1->RSQR3 = TEMP_SENSOR_CHANNEL;
-	/* Shortest sampling time: the noise is wanted here. */
-	ADC1->SAMPTR1 = 0;
-	ADC1->CTLR2 = ADC_ADON | ADC_TSVREFE | ADC_EXTSEL | ADC_EXTTRIG;
-	k_busy_wait(20);
-	ADC1->CTLR2 |= ADC_RSTCAL;
-	k_busy_wait(20);
-	ADC1->CTLR2 |= ADC_CAL;
-	k_busy_wait(100);
+	adc_on();
 
 	/* The first readings settle; also a first look at the health tests. */
 	for (int i = 0; i < 2 * PROPORTION_WINDOW; i++) {
@@ -179,6 +263,7 @@ static int entropy_adc_init(const struct device *dev)
 			return -EIO;
 		}
 	}
+	adc_off();
 	return 0;
 }
 

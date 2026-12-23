@@ -75,6 +75,12 @@
 			interrupts = <28>;
 		};
 
+		entropy: entropy@40001058 {
+			compatible = "wch,ch585-adc-entropy";
+			reg = <0x40001058 0x8>;
+			status = "disabled";
+		};
+
 		gpioa: gpio@400010a0 {
 			compatible = "wch,ch5xx-gpio";
 			reg = <0x400010a0 0x20>, <0x40001090 0x10>;

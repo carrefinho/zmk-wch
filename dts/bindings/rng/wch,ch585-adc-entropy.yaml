@@ -1,0 +1,6 @@
+description: Random numbers from noise in ADC1's readings of the CH585's temperature sensor
+compatible: "wch,ch585-adc-entropy"
+include: base.yaml
+properties:
+  reg:
+    required: true
