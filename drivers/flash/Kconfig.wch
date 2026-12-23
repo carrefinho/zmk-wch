@@ -53,3 +53,11 @@ config SOC_FLASH_WCH_SCKMOD_FULL_SPEED
 	  alone. But that was one part at room temperature, running the access
 	  clock at 2.4x the documented maximum. Do not ship it without your
 	  own validation across voltage, temperature and several units.
+
+config SOC_FLASH_WCH_CH5XX
+	bool "WCH CH5xx flash driver"
+	default y
+	depends on DT_HAS_WCH_CH5XX_FLASH_CONTROLLER_ENABLED
+	select FLASH_HAS_DRIVER_ENABLED
+	select FLASH_HAS_PAGE_LAYOUT
+	select FLASH_HAS_EXPLICIT_ERASE

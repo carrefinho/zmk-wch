@@ -41,9 +41,19 @@
 		interrupt-parent = <&pfic>;
 		ranges;
 
-		flash0: flash@0 {
-			compatible = "soc-nv-flash";
-			reg = <0x0 DT_SIZE_K(448)>;
+		flash: flash-controller@40001800 {
+			compatible = "wch,ch5xx-flash-controller";
+			reg = <0x40001800 0x8>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* 448 KB for code, then 32 KB that WCH calls DataFlash */
+			flash0: flash@0 {
+				compatible = "soc-nv-flash";
+				reg = <0x0 DT_SIZE_K(480)>;
+				erase-block-size = <4096>;
+				write-block-size = <4>;
+			};
 		};
 
 		sram0: memory@20000000 {
