@@ -56,6 +56,11 @@ if(CONFIG_BT_WCH_NIMBLE)
       ${N}/porting/nimble/src/os_cputime.c ${N}/porting/nimble/src/os_mbuf.c
       ${N}/porting/nimble/src/os_mempool.c ${N}/porting/nimble/src/endian.c
       LOCATION RAM_TEXT NOKEEP)
+    # Making the key for pairing: 8 s of CPU time at every start from flash.
+    set(p256 ${ZEPHYR_MBEDTLS_MODULE_DIR}/3rdparty/p256-m/p256-m/p256-m.c)
+    if(CONFIG_BT_SMP AND EXISTS ${p256})
+      zephyr_code_relocate(FILES ${p256} LOCATION RAM_TEXT NOKEEP)
+    endif()
     set_source_files_properties(fastmem.c earlymem.c PROPERTIES COMPILE_OPTIONS
       "-O2;-ffreestanding;-fno-tree-loop-distribute-patterns")
     zephyr_linker_sources(RWDATA ramfunc_ch585.ld)
