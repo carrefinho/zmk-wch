@@ -1,9 +1,12 @@
 # CH585 NimBLE radio driver: notes
 
-Never run on hardware. It builds; `test/test_ccm.c` checks AES-CCM, `test/test_time.c` runs `ble_phy.c` on made-up registers.
+The first version ran encrypted connections on the board (BENCH1.md). The changes made since for replies to empty packets have not.
+`test/test_ccm.c` checks AES-CCM, `test/test_time.c` runs `ble_phy.c` on made-up registers with the interrupt delays measured there.
 
 ## Turnarounds
-**Receive to transmit.** Packet end = interrupt 20 (corrected by when the header reached RAM) + length, never later than "received" allows.
+**Receive to transmit.** Packet end = bit 6 + length. The handler starts about 7 us after bit 6, so the time comes from when the first word
+reached RAM: 13.4 us after bit 6, or 22.2 us if the PDU is empty. For 1 to 4 bytes that is not known, so there the driver also watches for
+"received", spinning up to 48 us; such packets are rare.
 The transmit command is written at end + 150 - 97 us, to the cycle, with `TXBUF` on a dummy. Only then does the controller run, as nobody
 knows how long it takes. Decryption runs before the command and checks the time between blocks. Deadlines, counted from the command:
 
@@ -22,12 +25,12 @@ the reply. TMR0 ends the wait only if bit 6 is not set.
 **Scheduled transmissions do not overlap.** The controller calls 250 us ahead, so the packet is finished before the command, and lateness is
 reported before anything is on air. If the timer interrupt then comes too late, the controller sees a packet lost on air (`tx_timer_late`).
 
-**Spinning:** up to 40 us before a reply's command (an interrupt could be tens of us late), 13 us for the header, the timer lead below.
+**Spinning:** up to 40 us before a reply's command (an interrupt could be tens of us late), 7 us for the header (15 if empty), the timer lead below.
 
 ## Tunables (`volatile int32_t ch585_..._cyc`, 62.4 cycles = 1 us)
 | | default, us | change when |
 |---|---|---|
-| `rx_end_delay_1m` / `_2m` | 7 / 4 | replies on air late: raise; early: lower. Moves connection anchors too |
+| `rx_end_delay_1m` / `_2m` | 5.6 / 4 | replies on air late: raise; early: lower. Moves connection anchors too |
 | `tx_cmd_to_air` | 97 | all transmissions late, scheduled ones too: raise; early: lower |
 | `tx_header_by` | 95 | `tx_header_late` counts: raise, 100 at most; stopped replies seen on air: lower |
 | `tx_data_ahead` | 40 | MIC errors at the peer on long replies: raise; `tx_data_late` counts: lower, with a sniffer |
@@ -39,19 +42,26 @@ reported before anything is on air. If the timer interrupt then comes too late, 
 | `reply_open_early` | 40 | the peer's replies missed: raise |
 | `rx_cmd_to_listen` | 81 | both of the above at once: raise |
 | `rx_timeout_margin` | 20 | `rx_timeouts` though the sniffer shows a packet: raise |
-| `sync_to_end_1m` / `_2m` | -17.4 / -8.7 | set to `rx_sync_to_end[]` less about 1 us of interrupt entry |
+| `sync_to_end_1m` / `_2m` | -17.4 / -8.7 | set to `rx_sync_to_end[]` of packets with data; both handlers are about equally late |
 | `sync_slack_2m` | 4 | set to 0 once 2M is measured |
-| `sync_to_header_1m` / `_2m` | 13.4 / 0 (off) | set from `rx_sync_to_header[]` |
-| `header_wait_max`, `watchdog` | 30, 200 | `rx_no_header`; `tx_timeouts` or `rx_stuck` with good packets on air: raise |
+| `sync_to_header_1m` / `_2m` | 13.4 / 0 (off) | set to `rx_sync_to_header[]` + interrupt entry (6.8) |
+| `sync_to_empty_1m` / `_2m` | 22.2 / 0 (off) | same, from empty packets; replies to only these late: raise; early: lower |
+| `header_wait_max`, `watchdog` | 55, 200 | `rx_no_header`; `tx_timeouts` or `rx_stuck` with good packets on air: raise |
 
 Not delays: `ch585_tx_power_code` (0x12, 0-63), `ch585_crcinit_swap` (0, as on the V208). `reply_cmd_left`, `reply_header_left` and
 `reply_data_left` in `ch585_radio_stats` are the least cycles ever left before the three deadlines. `clock_resyncs` rises once per deep sleep.
 
 ## Unsure
-- **Whether the controller fits in the 95 us after the command, on this CPU.** Look at `reply_header_left` first. NimBLE and `memcpy` must be in RAM.
-- `rx_end_delay_1m`: SPEC.md suggests 8 us; set to 7 because the V208's estimate came out 2 us too high.
-- SPEC.md's bit 6 "20 us into the PDU" and its time to bit 0 differ by about 5 us. This only shifts the receive window, inside its margin.
-- Everything 2M on receive; AES while the radio is on; switching from a dummy of another length; power code to dBm (reported as 0 dBm).
+- **Time before the command after an empty packet.** The command is now due 5.4 us earlier there. If the least `reply_cmd_left` seen, 783 cycles,
+  was such a packet, about 445 (7 us) remain. If `tx_late` counts, this is where to look.
+- The first word of 1 to 4 byte packets: `rx_sync_to_header[]` shows it when one comes. If it is 6.7 us as for longer ones, the watching can go.
+- If interrupt 20 is held up beyond 13.4 us after bit 6 (22 if empty), the reply can still be late, by 6.5 us at most with data.
+- **`spurious_irqs`.** It counts interrupt 20 whenever neither bit 5 nor bit 6 is set, even if another bit is; the V208 driver counts those as
+  `unexpected_bb`, so compare that too if the other build does the same. Nothing is lost or acted on; each costs a short interrupt. Two sources
+  are possible, and the code cannot tell which it is: a bit we do not use (iSLER.h writes 0x50 to BB13, which it calls interrupt enable on the
+  CH571; if so here, bit 4 interrupts as well as bit 6), or a request latched while a handler runs whose status the driver then clears before
+  the next command. To find out: write 0x40 to `0x4000c134` after init and see if the count stops. Not made the default, as it is untested.
+- Everything 2M on receive; switching from a dummy of another length; power code to dBm (reported as 0 dBm).
 - Calibration is repeated only in `ble_phy_init`, so on HCI reset. `iSLERInit` also toggles interrupt 12 at the controller; left out, it is the port's.
 - Central with encrypted packets near 251 bytes: 250 us ahead is just enough, and NimBLE allows no more than 255.
 

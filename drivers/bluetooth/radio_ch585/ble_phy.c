@@ -79,14 +79,16 @@ volatile int32_t ch585_tx_data_ahead_cyc = CYC(40);           /* measured to be 
 volatile int32_t ch585_rx_cmd_to_listen_cyc = CYC(81);        /* measured */
 volatile int32_t ch585_rx_open_early_cyc = CYC(20);
 volatile int32_t ch585_reply_open_early_cyc = CYC(40);
-volatile int32_t ch585_rx_end_delay_1m_cyc = CYC(7);          /* estimate */
+volatile int32_t ch585_rx_end_delay_1m_cyc = CYC_X10(56);     /* measured */
 volatile int32_t ch585_rx_end_delay_2m_cyc = CYC(4);          /* guess */
 volatile int32_t ch585_sync_to_end_1m_cyc = -CYC_X10(174);    /* measured */
 volatile int32_t ch585_sync_to_end_2m_cyc = -CYC_X10(87);     /* guess: half of 1M */
 volatile int32_t ch585_sync_slack_2m_cyc = CYC(4);
 volatile int32_t ch585_sync_to_header_1m_cyc = CYC_X10(134);  /* measured */
 volatile int32_t ch585_sync_to_header_2m_cyc = 0;             /* 0: do not use */
-volatile int32_t ch585_header_wait_max_cyc = CYC(30);
+volatile int32_t ch585_sync_to_empty_1m_cyc = CYC_X10(222);   /* measured */
+volatile int32_t ch585_sync_to_empty_2m_cyc = 0;              /* 0: do not use */
+volatile int32_t ch585_header_wait_max_cyc = CYC(55);         /* past the end of 4 bytes */
 volatile int32_t ch585_rx_timeout_margin_cyc = CYC(20);
 volatile int32_t ch585_watchdog_cyc = CYC(200);
 volatile int32_t ch585_tx_power_code = 0x12;                  /* 6 bits, dBm unknown */
@@ -678,13 +680,22 @@ static CH585_RAMFUNC int rx_begin(void)
 	return 0;
 }
 
+/* Bit 6 cannot have come later than this. */
+CH585_INLINE void synced_by(uint32_t t)
+{
+	if (cyc_diff(g.sync_time, t) > 0) {
+		g.sync_time = t;
+	}
+}
+
 /* Bit 6: our access address was heard. The header is not in RAM yet. */
 static CH585_RAMFUNC void rx_synced(uint32_t now)
 {
 	const uint8_t *pdu = (const uint8_t *)g_rxbuf;
 	volatile uint32_t *first = g_rxbuf;
+	bool two_m = is_2m(g.rx_mode);
 	int32_t delay;
-	uint32_t t, len;
+	uint32_t t, len, to_end;
 	bool ended;
 
 	g.rx_sync = 1;
@@ -709,17 +720,38 @@ static CH585_RAMFUNC void rx_synced(uint32_t now)
 		}
 	}
 
-	/*
-	 * If something kept this interrupt waiting, the arrival of the header
-	 * still tells when it should have come.
-	 */
-	delay = is_2m(g.rx_mode) ? ch585_sync_to_header_2m_cyc : ch585_sync_to_header_1m_cyc;
-	if (delay > 0 && cyc_diff(now, t - (uint32_t)delay) > 0) {
-		g.sync_time = t - (uint32_t)delay;
-	}
-	ch585_radio_stats.rx_sync_to_header[is_2m(g.rx_mode)] = cyc_diff(t, now);
+	ch585_radio_stats.rx_sync_to_header[two_m] = cyc_diff(t, now);
 
+	/*
+	 * This interrupt is served some 7 us after bit 6, or later. The arrival of
+	 * the header tells when bit 6 really came. An empty packet does not fill
+	 * the first word, which then comes only at the end of the packet.
+	 */
 	len = pdu[1];
+	if (len) {
+		delay = two_m ? ch585_sync_to_header_2m_cyc : ch585_sync_to_header_1m_cyc;
+	} else {
+		delay = two_m ? ch585_sync_to_empty_2m_cyc : ch585_sync_to_empty_1m_cyc;
+	}
+	if (delay > 0) {
+		synced_by(t - (uint32_t)delay);
+	}
+	/*
+	 * When the first word comes with 1 to 4 bytes has not been measured, and it
+	 * may be late too. These packets are rare and soon over: see them end.
+	 */
+	if (!two_m && len && len <= 4u) {
+		to_end = sync_to_end(g.rx_mode, len);
+		while (cyc_diff(t, now) < (int32_t)to_end) {
+			ended = (reg_rd(LL_STATUS) & LL_ST_RX_DONE) != 0u;
+			t = ch585_port_cycles();
+			if (ended) {
+				synced_by(t - to_end);
+				break;
+			}
+		}
+	}
+
 	limit_arm(g.sync_time + sync_to_end(g.rx_mode, len) + (uint32_t)ch585_watchdog_cyc);
 	if (rx_begin()) {
 		return;

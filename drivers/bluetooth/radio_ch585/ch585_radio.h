@@ -176,6 +176,8 @@ extern volatile int32_t ch585_sync_to_end_2m_cyc;
 extern volatile int32_t ch585_sync_slack_2m_cyc;
 extern volatile int32_t ch585_sync_to_header_1m_cyc;
 extern volatile int32_t ch585_sync_to_header_2m_cyc;
+extern volatile int32_t ch585_sync_to_empty_1m_cyc;
+extern volatile int32_t ch585_sync_to_empty_2m_cyc;
 extern volatile int32_t ch585_header_wait_max_cyc;
 extern volatile int32_t ch585_rx_timeout_margin_cyc;
 extern volatile int32_t ch585_watchdog_cyc;
@@ -214,9 +216,9 @@ struct ch585_radio_stats {
 	int32_t reply_data_left;    /* a later block in place, until it was due */
 	int32_t tx_worst_late;      /* most cycles past its time at the command */
 	int32_t rx_worst_late;      /* same, receive command, against the early time */
-	/* Last packet with a good CRC, [0] 1M, [1] 2M, in cycles from interrupt 20: */
+	/* Last packet, [0] 1M, [1] 2M, in cycles from the handler of interrupt 20: */
 	int32_t rx_sync_to_header[2]; /* until its first word was in RAM */
-	int32_t rx_sync_to_end[2];    /* until "received", less (length + 5) bytes */
+	int32_t rx_sync_to_end[2];    /* until that of 21, less (length + 5) bytes */
 };
 
 extern volatile struct ch585_radio_stats ch585_radio_stats;
