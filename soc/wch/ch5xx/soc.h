@@ -25,7 +25,27 @@
 /* Start the free-running CPU clock counter. Deep sleep clears it. */
 void ch5xx_systick_start(void);
 
-/* Switch from the LDO to the DC/DC converter. Deep sleep switches back. */
+/*
+ * Switch from the LDO to the DC/DC converter. Deep sleep switches back. The
+ * second half is due CH5XX_DCDC_CHARGE_US after the first.
+ */
+#define CH5XX_DCDC_CHARGE_US 61
+void ch5xx_dcdc_charge(void);
 void ch5xx_dcdc_start(void);
+
+/*
+ * Overridden by whoever else has something to say about deep sleep. All run
+ * with interrupts off.
+ *
+ * allowed() is asked every time the CPU goes idle, also in between two radio
+ * packets, so it has to be quick when the answer is no. before() is the last
+ * thing before deep sleep and may cut it short with ch5xx_rtc_wake_within().
+ */
+bool ch5xx_sleep_allowed(void);
+void ch5xx_sleep_before(void);
+void ch5xx_sleep_after(void);
+
+/* Bring the RTC alarm forward to this many 32 kHz cycles from now, if it is later. */
+void ch5xx_rtc_wake_within(uint32_t cycles);
 
 #endif

@@ -27,6 +27,7 @@ static struct k_spinlock lock;
 static uint32_t last_raw;
 static uint64_t now;       /* cycles since boot, as of last_raw */
 static uint64_t announced; /* the last announced tick boundary, in cycles */
+static uint64_t alarm;     /* when the next interrupt is due, in cycles */
 
 static uint32_t read_raw(void)
 {
@@ -58,6 +59,7 @@ static void set_alarm(uint64_t target)
 	uint64_t raw;
 
 	delta = CLAMP(delta, MIN_CYCLES, MAX_CYCLES);
+	alarm = t + delta;
 	raw = last_raw + delta;
 	if (raw >= CYC_PER_DAY) {
 		raw -= CYC_PER_DAY;
@@ -68,6 +70,18 @@ static void set_alarm(uint64_t target)
 	if (update_now() - t >= delta) {
 		PFIC->IPSR[RTC_IRQ / 32] = BIT(RTC_IRQ % 32);
 	}
+}
+
+/* The interrupt then announces the time that has gone by, and the kernel sets its own alarm anew. */
+void ch5xx_rtc_wake_within(uint32_t cycles)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	uint64_t target = update_now() + cycles;
+
+	if (alarm > target) {
+		set_alarm(target);
+	}
+	k_spin_unlock(&lock, key);
 }
 
 static void rtc_isr(const void *arg)

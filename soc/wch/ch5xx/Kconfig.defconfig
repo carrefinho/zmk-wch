@@ -18,4 +18,9 @@ config SYS_CLOCK_TICKS_PER_SEC
 config WCH_PFIC
 	default n
 
+# In power.c
+choice PM_POLICY
+	default PM_POLICY_CUSTOM
+endchoice
+
 endif # SOC_FAMILY_CH5XX

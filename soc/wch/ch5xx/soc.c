@@ -42,11 +42,13 @@ void arch_busy_wait(uint32_t us)
 	}
 }
 
+void ch5xx_dcdc_charge(void)
+{
+	CH5XX_SAFE_WRITE(R16_AUX_POWER_ADJ |= RB_DCDC_CHARGE; R16_POWER_PLAN |= RB_PWR_DCDC_PRE;);
+}
+
 void ch5xx_dcdc_start(void)
 {
-	/* The converter needs about two 32 kHz periods of pre-charge. */
-	CH5XX_SAFE_WRITE(R16_AUX_POWER_ADJ |= RB_DCDC_CHARGE; R16_POWER_PLAN |= RB_PWR_DCDC_PRE;);
-	arch_busy_wait(61);
 	CH5XX_SAFE_WRITE(R16_POWER_PLAN |= RB_PWR_DCDC_EN;);
 }
 
@@ -68,6 +70,8 @@ void soc_early_init_hook(void)
 	R32_PB_PU = 0xFFFFFF;
 
 	ch5xx_systick_start();
+	ch5xx_dcdc_charge();
+	arch_busy_wait(CH5XX_DCDC_CHARGE_US);
 	ch5xx_dcdc_start();
 }
 

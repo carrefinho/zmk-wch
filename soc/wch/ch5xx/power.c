@@ -5,6 +5,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/pm/pm.h>
+#include <zephyr/pm/policy.h>
 
 #include <soc.h>
 
@@ -20,9 +21,45 @@ static void uart_drain(void)
 	}
 }
 
+bool __weak ch5xx_sleep_allowed(void)
+{
+	return true;
+}
+
+void __weak ch5xx_sleep_before(void)
+{
+}
+
+void __weak ch5xx_sleep_after(void)
+{
+}
+
+/*
+ * In place of Zephyr's default policy. If the answer is no, the CPU goes on to
+ * a plain wfi. Finding out only in pm_state_set() would keep interrupts off for
+ * too long: the radio needs them within tens of microseconds.
+ */
+const struct pm_state_info *pm_policy_next_state(uint8_t cpu, int32_t ticks)
+{
+	const struct pm_state_info *state;
+
+	if (!ch5xx_sleep_allowed() || pm_state_cpu_get_all(cpu, &state) == 0 ||
+	    pm_policy_state_lock_is_active(state->state, state->substate_id)) {
+		return NULL;
+	}
+	if (ticks != K_TICKS_FOREVER &&
+	    ticks < k_us_to_ticks_ceil32(state->min_residency_us + state->exit_latency_us)) {
+		return NULL;
+	}
+
+	return state;
+}
+
 /* Entered with interrupts masked; a pending one ends wfi. */
 void pm_state_set(enum pm_state state, uint8_t substate_id)
 {
+	uint32_t start;
+
 	ARG_UNUSED(substate_id);
 
 	if (state != PM_STATE_SUSPEND_TO_IDLE) {
@@ -30,6 +67,7 @@ void pm_state_set(enum pm_state state, uint8_t substate_id)
 	}
 
 	uart_drain();
+	ch5xx_sleep_before();
 
 	SYS_SAFE_ACCESS(
 		R8_BAT_DET_CTRL = 0;
@@ -51,6 +89,13 @@ void pm_state_set(enum pm_state state, uint8_t substate_id)
 	);
 	PFIC->SCTLR &= ~CH5XX_SLEEPDEEP;
 	ch5xx_systick_start();
+	start = SysTick->CNT;
+	ch5xx_dcdc_charge();
+
+	ch5xx_sleep_after();
+
+	while (SysTick->CNT - start < CH5XX_DCDC_CHARGE_US * 63) {
+	}
 	ch5xx_dcdc_start();
 }
 
